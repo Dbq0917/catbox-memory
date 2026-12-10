@@ -520,6 +520,50 @@ describe('Memory', () => {
 
             await memory.stop();
         });
+
+        it('keeps the existing entry and byte size when an override exceeds the limit', async () => {
+
+            const key1 = {
+                segment: 'test',
+                id: 'test'
+            };
+
+            const memory = new Memory({ maxByteSize: 2000 });
+            await memory.start();
+
+            await memory.set(key1, 'my', 10000);
+            expect(memory.byteSize).to.equal(156);
+
+            const large = 'x'.repeat(3000);
+            expect(() => memory.set(key1, large, 10000)).to.throw('Cache size limit reached');
+
+            // The rejected override must not touch the account or the stored entry
+            expect(memory.byteSize).to.equal(156);
+            expect(memory.get(key1).item).to.equal('my');
+
+            // Subsequent inserts are accounted against the real remaining capacity
+            for (let i = 0; i < 20; ++i) {
+                try {
+                    await memory.set({ segment: 'test', id: `key${i}` }, 'y'.repeat(100), 10000);
+                }
+                catch (err) {
+                    // Limit reached, further inserts rejected
+                }
+            }
+
+            // Accounted bytes must exactly match the sum of the stored entries
+            let actual = 0;
+            for (const [, segment] of memory.cache) {
+                for (const [, envelope] of segment) {
+                    actual += envelope.byteSize;
+                }
+            }
+
+            expect(memory.byteSize).to.equal(actual);
+            expect(memory.byteSize).to.be.at.most(2000);
+
+            await memory.stop();
+        });
     });
 
     describe('drop()', () => {
